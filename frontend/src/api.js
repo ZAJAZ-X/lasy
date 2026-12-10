@@ -19,6 +19,23 @@ async function req(path, { method = 'GET', body } = {}) {
 }
 const post = (p, b = {}) => req(p, { method: 'POST', body: b })
 
+// For file uploads (Postman collections/environments, a jwt_tool crack dictionary): no JSON body,
+// no Content-Type header (the browser sets the multipart boundary itself).
+async function postForm(path, formData) {
+  let res
+  try {
+    res = await fetch(`/api${path}`, { method: 'POST', body: formData })
+  } catch {
+    throw new Error("Can't reach the lasy backend. Make sure it is running: type lasy in your Kali terminal.")
+  }
+  if (!res.ok) {
+    let detail = res.statusText
+    try { const j = await res.json(); detail = typeof j.detail === 'string' ? j.detail : JSON.stringify(j.detail) } catch {}
+    throw new Error(detail)
+  }
+  return res.json()
+}
+
 export const api = {
   health: () => req('/health'),
   healthNmap: () => req('/health/nmap'),
@@ -34,6 +51,7 @@ export const api = {
   createProject: (name) => post('/projects', { name }),
   getProject: (id) => req(`/projects/${id}`),
   projectSummary: (id) => req(`/projects/${id}/summary`),
+  buildReport: (id, opts = {}) => post(`/projects/${id}/report`, opts),
   deleteProject: (id, confirm_name, delete_files) => post(`/projects/${id}/delete`, { confirm_name, delete_files }),
 
   getScan: (id, full = false) => req(`/scans/${id}${full ? '?full=1' : ''}`),
@@ -54,8 +72,10 @@ export const api = {
     get: (sid) => req(`/nmap/sessions/${sid}`),
     select: (id, selected) => req(`/nmap/stages/${id}/select`, { method: 'PUT', body: { selected } }),
     runStage: (id, mode = 'fresh') => post(`/nmap/stages/${id}/run`, { mode }),
-    runAll: (sid) => post(`/nmap/sessions/${sid}/run-all`),
+    // parallel: true = TCP and UDP chains side by side, false = one after the other, undefined = the saved setting
+    runAll: (sid, parallel) => post(`/nmap/sessions/${sid}/run-all`, parallel === undefined ? {} : { parallel }),
     pause: (sid) => post(`/nmap/sessions/${sid}/pause`),
+    pauseStage: (id) => post(`/nmap/stages/${id}/pause`),
     table: (sid) => req(`/nmap/sessions/${sid}/table`),
     exportUrl: (sid) => `/api/nmap/sessions/${sid}/export`,
     webCandidates: (sid) => req(`/nmap/sessions/${sid}/web-candidates`),
@@ -76,6 +96,24 @@ export const api = {
     findings: (pid) => req(`/projects/${pid}/web/findings`),
     findingsExportUrl: (pid) => `/api/projects/${pid}/web/findings/export`,
     discovery: (pid) => req(`/projects/${pid}/web/discovery`),
+  },
+
+  // Extra useful tools: its own section, its own scan kinds ("postman"/"jwt"/"sqlmap"); everything
+  // else above (web app PT findings, EPT) is untouched by these.
+  extra: {
+    postman: (pid, collections, environments) => {
+      const fd = new FormData()
+      collections.forEach((f) => fd.append('collections', f))
+      environments.forEach((f) => fd.append('environments', f))
+      return postForm(`/projects/${pid}/extra/postman`, fd)
+    },
+    jwt: (pid, fields, dictFile) => {
+      const fd = new FormData()
+      Object.entries(fields).forEach(([k, v]) => fd.append(k, v ?? ''))
+      if (dictFile) fd.append('dict_file', dictFile)
+      return postForm(`/projects/${pid}/extra/jwt`, fd)
+    },
+    sqlmap: (pid, body) => post(`/projects/${pid}/extra/sqlmap`, body),
   },
 }
 

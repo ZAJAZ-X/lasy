@@ -13,6 +13,16 @@ import subprocess
 from pathlib import Path
 
 APP_NAME = "lasy"
+
+
+def _read_version() -> str:
+    try:
+        return (Path(__file__).resolve().parents[2] / "VERSION").read_text().strip() or "dev"
+    except OSError:
+        return "dev"
+
+
+APP_VERSION = _read_version()
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("LASY_PORT", "8847"))
 
@@ -38,6 +48,13 @@ TOOLS = [
     ("amass", ["amass"], "sudo apt install amass", "Subdomain enumeration (passive)"),
     ("assetfinder", ["assetfinder"], "sudo apt install assetfinder", "Subdomain enumeration"),
     ("knockpy", ["knockpy"], "pipx install knock-subdomains", "Subdomain enumeration (best effort)"),
+    ("sqlmap", ["sqlmap"], "sudo apt install sqlmap", "Automatic SQL injection testing"),
+    # jwt_tool has no apt package; it is normally run from its cloned folder as "python3 jwt_tool.py".
+    # lasy looks for a "jwt_tool" command on PATH first (if you made a wrapper script), and otherwise
+    # uses the "jwt_tool.py path" set in Settings > jwt_tool. This entry only covers the PATH case,
+    # so health/doctor also check that setting (see doctor.py and scans/jwttool.py).
+    ("jwt_tool", ["jwt_tool", "jwt_tool.py"], "git clone https://github.com/ticarpi/jwt_tool ~/jwt_tool && "
+     "pip3 install -r ~/jwt_tool/requirements.txt  (then set its path in Settings > jwt_tool)", "JWT testing and cracking"),
 ]
 
 

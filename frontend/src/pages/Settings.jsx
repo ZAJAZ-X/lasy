@@ -4,7 +4,7 @@ import { api } from '../api'
 import { Crumbs, PageTitle } from '../components/Layout'
 import { Banner, Switch, useUi } from '../components/ui'
 
-const GROUPS = ['General', 'External pentest', 'Web App PT', 'System']
+const GROUPS = ['General', 'External pentest', 'Web App PT', 'Extra tools', 'System']
 const SYSTEM = { id: 'system', group: 'System', label: 'System checks', blurb: 'Which tools are installed, and whether nmap can scan without a password.', fields: [] }
 
 function Field({ f, value, onChange }) {
@@ -42,6 +42,7 @@ function SystemChecks({ health, priv, onCheck }) {
             {!t.found && <p className="mt-0.5 break-all font-mono text-xs text-faint">{t.install}</p>}</li>))}</ul>
         {health && !health.seclists && <p className="mt-3 text-xs text-med">SecLists not found. Run: sudo apt install seclists</p>}
         <p className="mt-3 text-xs text-faint">You can also run <span className="font-mono">lasy doctor</span> in the terminal.</p>
+        {health?.version && <p className="mt-1 text-xs text-faint">lasy version <span className="font-mono text-mute">{health.version}</span></p>}
       </div>
     </div>
   )

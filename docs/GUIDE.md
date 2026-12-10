@@ -37,7 +37,10 @@ glow) and Solid (opaque panels). The green accents, the terminal and the report 
 - **Nmap scans.** Paste IPs, ranges and domains in any mix. Choose stages and press *Run all selected stages*, or run any
   stage alone. Order: TCP top 1000, service scan, UDP top 1000, UDP service scan; TCP/UDP all-ports run in the
   background, and ports they find beyond the top 1000 are scanned automatically. UDP all-ports is off by default.
-  Hosts are split into parallel batches (Settings: parallel batches, hosts per batch).
+  Hosts are split into batches (Settings: parallel batches, hosts per batch). **Every scan runs on its own** (its own set of
+  batch slots), so a quick scan is never held up by a long one: you can run TCP top 1000 while a full-port scan is running,
+  and pausing one scan never pauses another. In *Run all*, the TCP chain (top 1000 then service scan) and the UDP chain run
+  side by side; untick *Run TCP and UDP together* to run them one after the other as before.
   The results table fills in as scans finish. Every IP and domain you entered has a row (dashes if nothing was found);
   ranges list only the hosts that respond. *Export current table to Excel* downloads to your Windows Downloads folder.
   *Web scans for open web ports* sends the web services found to Web App PT.
@@ -47,7 +50,8 @@ glow) and Solid (opaque panels). The green accents, the terminal and the report 
   **knockpy note:** knockpy's on-screen result table cuts any name longer than 26 characters, so lasy reads the complete
   list from knockpy's own saved report (`~/.knockpy/reports.db`, read-only) instead of the screen. The terminal still shows
   knockpy's table exactly as it prints it, and the full names are also saved as `knockpy_subdomains.txt`.
-- **Nameserver lookup** (dig) and **Host up/down** (nmap -sn).
+- **Nameserver lookup** (dig) and **Host up/down** (nmap -sn). The nameserver table has *Sl. No*, *Host* and *Nameserver*,
+  with the domain printed on every row (also in the Excel file).
 
 ### Web App Pentest
 1. Add targets (`host:port`, a URL, or `host port`). Plain HTTP targets are skipped by TLS tools.
@@ -63,13 +67,36 @@ glow) and Solid (opaque panels). The green accents, the terminal and the report 
 
 Order of the default full run: Nmap SSL scripts, testssl.sh, Nikto, Nuclei, ffuf, feroxbuster, dirsearch.
 
+### Extra useful tools
+
+A separate section on the project page — not part of External Pentest or Web App Pentest, and its findings never appear
+on the Web App PT *All findings* page.
+
+- **Postman endpoint lister.** Upload one or more Postman collection files (`.json`) and, usually, their environment or
+  globals files. `{{variables}}` are resolved using every environment file you add (a later file wins on a key collision,
+  and every collision is named in Notes); each collection's own collection-level variables are applied on top. Different
+  collections can use different environments — upload them all and lasy sorts out which applies where. Disabled requests
+  are skipped. A variable that can't be resolved is left as `{{literally this}}` in the URL and called out in Notes, rather
+  than guessed. The result is one deduplicated table — *SL No / Method / API Endpoints* — matching the look of a hand-built
+  tracking sheet, with colour per method, downloadable as Excel.
+- **jwt_tool.** Paste a JWT and pick a mode: *Decode only*, a live scan (*Playbook*, *Forced errors*, *Fuzz common claims*,
+  *All tests* — these need a target URL, and where the token goes: a cookie, a header, or neither), or *Crack the secret*.
+  Every mode also tests the token against jwt_tool's own common-weak-secrets list automatically; crack mode additionally
+  takes a password to try or your own dictionary file, and falls back to jwt_tool's list if you give neither. Needs
+  jwt_tool installed (it has no apt package — clone it and point Settings → jwt_tool at `jwt_tool.py`, or put a
+  `jwt_tool` wrapper on your PATH).
+- **sqlmap.** Either paste a full HTTP request (from Burp or your browser's dev tools — the most reliable way, since
+  headers, cookies and the body all come along exactly as captured; mark a specific injection point with an asterisk,
+  e.g. `id=1*`), or just give a URL (with optional POST data and headers). Results show whether it's injectable, the
+  back-end DBMS, and which parameters and techniques were confirmed; a finding is saved per confirmed parameter.
+
 ---
 
 ## Settings
 
 Settings is organised by category (sidebar on the left): **General** (results folder, text size, mascot, terminal prompt),
 **External pentest** (nmap, subdomain enumeration, dig, knockpy, subfinder, amass), **Web App PT** (testssl.sh, nuclei,
-nikto, ffuf, feroxbuster, dirsearch, wordlists) and **System checks**. Every tool page shows the exact command that will run,
+nikto, ffuf, feroxbuster, dirsearch, wordlists), **Extra tools** (jwt_tool, sqlmap) and **System checks**. Every tool page shows the exact command that will run,
 updating as you type. Every default reproduces the command lasy always ran, except knockpy, which now defaults to
 `--recon --bruteforce`.
 
@@ -77,6 +104,9 @@ updating as you type. Every default reproduces the command lasy always ran, exce
 - **Extra arguments** is added to the end of the command. Flags lasy already controls are refused with an explanation,
   and interactive or output-changing flags are blocked.
 - **Time limit** stops a tool after that many minutes and keeps what it found so far.
+- **Parallel batches** (nmap) is per scan: each scan runs that many batches at a time. **Hosts per batch for full scans** is
+  blank by default (full scans use *Hosts per batch*); set it only if you want full scans split into smaller batches, which
+  loses less on a pause but is slower when hosts do not answer. **Run TCP and UDP together** is the default for *Run all*.
 - **Reset this section to defaults** restores a category (press Save to apply).
 - **If a tool version rejects a flag**, lasy retries with a gentler form: knockpy falls back to a plain run, and amass drops
   a flag its version does not know. Amass v5 also needs its engine running.
@@ -85,11 +115,29 @@ updating as you type. Every default reproduces the command lasy always ran, exce
 
 ## Pause and resume
 
-nmap cannot pause mid-scan. Pausing stops the nmap processes safely (like Ctrl-C) and keeps everything already finished.
+nmap cannot pause mid-scan. The **Pause** button on a scan stops only that scan's nmap processes safely (like Ctrl-C) and
+keeps everything already finished; your other scans keep running. **Pause all** (next to *Run all*) stops everything in the session.
 nmap scans a batch of hosts as one group and writes results only when the group completes, so a pause or a closed laptop
 costs the batches in flight, not the whole scan. Smaller batches lose less; full scans are also split into port ranges for
-the same reason. After a restart lasy marks unfinished work as *interrupted* and you press *Resume* (or *Retry failed
-batches*). Pause is only offered on scans long enough to need it.
+the same reason. Each scan shows a bar with one slice per batch (done, running, waiting, interrupted, failed) and says what
+a pause would cost right now. After a restart lasy marks unfinished work as *interrupted* and you press *Resume* (or *Retry
+failed batches*). Pause appears once a scan has run for about 20 seconds, or straight away on long scans (full-port, UDP).
+
+Result files now list every host: lasy no longer passes `--open` to nmap, so a host with no open ports still gets its block
+("All 1000 scanned ports are closed or filtered") in the saved text files. The results table is unchanged.
+
+## Project report (PDF)
+
+On the main project page, **Download project report (PDF)** builds one plain-text PDF with a cover, a contents list and a heading
+plus output for every scan that has run in the project: nameserver, host up/down, subdomains, nmap (the combined result of each
+stage) and the Web App PT tools, in the order they were run. It is built when you click, from whatever has been run at that
+moment, and it only reads your results folders (the PDF is saved in the project's `exports` folder, which is never read back
+into a report).
+
+- **Lines kept per file** (default 500) shortens very long outputs and the PDF says how many lines were left out. Switch on
+  *Include every line of every output* for the complete text.
+- **Largest PDF to make** (default 50 MB): a bigger report is split into parts (a scan is never split across parts) plus one zip.
+- PDF support needs the `reportlab` package; `lasy restart` installs it automatically. `lasy doctor` shows whether it is present.
 
 ## How lasy handles problems
 

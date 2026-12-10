@@ -11,9 +11,21 @@ mkdir -p "$DATA"
 
 is_up() { curl -fsS --max-time 2 "$URL/api/health" >/dev/null 2>&1; }
 
+# After an update, install any Python packages the new version needs (once, only when requirements.txt changed).
+ensure_packages() {
+  local req="$REPO/backend/requirements.txt" stamp="$VENV/.lasy-requirements.sha" now
+  [ -x "$VENV/bin/pip" ] && [ -f "$req" ] || return 0
+  now="$(sha256sum "$req" | cut -d' ' -f1)"
+  [ "$(cat "$stamp" 2>/dev/null)" = "$now" ] && return 0
+  echo "Installing the Python packages this version needs (one time)…"
+  if "$VENV/bin/pip" install -q -r "$req"; then echo "$now" > "$stamp"
+  else echo "Could not install them (no internet?). lasy will start, but new features may not work until you run: $VENV/bin/pip install -r $req"; fi
+}
+
 start_backend() {
   if is_up; then return 0; fi
   [ -x "$VENV/bin/uvicorn" ] || { echo "lasy is not installed yet. Run: bash $REPO/scripts/install.sh"; exit 1; }
+  ensure_packages
   echo "Starting lasy…"
   ( cd "$REPO/backend" && setsid nohup "$VENV/bin/uvicorn" lasy_backend.main:app \
       --host 127.0.0.1 --port "$PORT" >"$LOG" 2>&1 < /dev/null & )

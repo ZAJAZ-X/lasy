@@ -8,6 +8,7 @@ import { Activity, EptMenu } from './pages/Activity'
 import { NameserverPage, HostUpPage, SubdomainPage } from './pages/Quick'
 import { NmapHome, NmapSession, NmapStage, NmapTablePage, NmapWebHandoff } from './pages/Nmap'
 import { WebDashboard, ToolPage, RedirectTool, WebAllFindings, WebDiscovery } from './pages/Web'
+import { ExtraIndex, PostmanPage, JwtToolPage, SqlmapPage } from './pages/Extra'
 import Settings from './pages/Settings'
 import Setup from './pages/Setup'
 import { Splash } from './components/Mascot'
@@ -92,6 +93,10 @@ export default function App() {
         <Route path="p/:id/webapp/scan/:scanId/findings" element={<RedirectTool />} />
         <Route path="p/:id/webapp/findings" element={<WebAllFindings />} />
         <Route path="p/:id/webapp/discovery" element={<WebDiscovery />} />
+        <Route path="p/:id/extra" element={<ExtraIndex />} />
+        <Route path="p/:id/extra/postman" element={<PostmanPage />} />
+        <Route path="p/:id/extra/jwt" element={<JwtToolPage />} />
+        <Route path="p/:id/extra/sqlmap" element={<SqlmapPage />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes></ErrorBoundary></UiContext.Provider>

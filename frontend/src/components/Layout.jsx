@@ -48,7 +48,7 @@ function NavItem({ to, icon, label, active, rail, onClick }) {
 function NavGroup({ label, rail, children }) {
   return (
     <div className="mt-5">
-      {!rail ? <p className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-[0.09em] text-faint">{label}</p> : <div className="mx-3 mb-2 border-t border-line" />}
+      {!rail ? <p className="mb-1.5 px-3 text-[11px] font-medium uppercase tracking-[0.09em] text-brand">{label}</p> : <div className="mx-3 mb-2 border-t border-line" />}
       <div className="space-y-0.5">{children}</div>
     </div>
   )
@@ -78,7 +78,7 @@ function Sidebar({ rail, setRail, open, onClose }) {
           {id && (
             <>
               <div className={`mt-6 ${rail ? 'mx-1 text-center' : 'px-3'}`}>
-                {!rail && <p className="text-[11px] font-medium uppercase tracking-[0.09em] text-faint">Project</p>}
+                {!rail && <p className="text-[11px] font-medium uppercase tracking-[0.09em] text-brand">Project</p>}
                 <p className={`mt-0.5 truncate font-medium text-ink ${rail ? 'text-[10px]' : 'text-[15px]'}`} title={project?.name}>{rail ? (project?.name || '·').slice(0, 5) : (project?.name || '…')}</p>
               </div>
               <div className="mt-2 space-y-0.5">{item(p, 'overview', 'Overview', pathname === p || pathname === `${p}/ept`)}</div>
@@ -92,6 +92,11 @@ function Sidebar({ rail, setRail, open, onClose }) {
                 {item(`${p}/webapp`, 'shield', 'Targets and tools', webMain)}
                 {item(`${p}/webapp/findings`, 'list', 'All findings', is(`${p}/webapp/findings`))}
                 {item(`${p}/webapp/discovery`, 'search', 'Content discovery', is(`${p}/webapp/discovery`))}
+              </NavGroup>
+              <NavGroup label="Extra useful tools" rail={rail}>
+                {item(`${p}/extra/postman`, 'upload', 'Postman endpoints', is(`${p}/extra/postman`))}
+                {item(`${p}/extra/jwt`, 'key', 'jwt_tool', is(`${p}/extra/jwt`))}
+                {item(`${p}/extra/sqlmap`, 'bug', 'sqlmap', is(`${p}/extra/sqlmap`))}
               </NavGroup>
             </>
           )}

@@ -22,7 +22,7 @@ export function usePoll(fn, ms, deps = [], enabled = true) {
 
 export function useProject(id) {
   const [p, setP] = useState(null)
-  useEffect(() => { api.getProject(id).then(setP).catch(() => {}) }, [id])
+  useEffect(() => { if (id) api.getProject(id).then(setP).catch(() => {}) }, [id])
   return p
 }
 

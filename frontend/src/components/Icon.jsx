@@ -18,6 +18,11 @@ const P = {
   expand: <path d="M10 6l5 6-5 6" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
   x: <path d="M6 6l12 12M18 6L6 18" />,
+  download: <path d="M12 4.5v10M7.5 10.5l4.5 4.5 4.5-4.5M5 19.5h14" />,
+  file: <path d="M7 3.5h6.5L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5A1.5 1.5 0 0 1 7 3.5zM13.5 3.5V8H18" />,
+  upload: <path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19.5h14" />,
+  key: <><circle cx="8" cy="15.5" r="3.5" /><path d="M10.6 13 18 5.6M15.2 8.4l2 2M18 5.6l2 2" /></>,
+  bug: <><path d="M9 8.5h6M7.5 12h9M8 15.5h8" /><rect x="8" y="7" width="8" height="11.5" rx="4" /><path d="M9.5 7 7 4.5M14.5 7 17 4.5M6 10.5l-2.3-1M18 10.5l2.3-1M6 15.5l-2.3 1M18 15.5l2.3 1" /></>,
 }
 
 export function Icon({ name, size = 18, className = '' }) {

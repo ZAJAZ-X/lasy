@@ -173,6 +173,9 @@ class Engine:
             self._limiters[name] = cur
         return cur[1]
 
+    def drop_limiter(self, name: str) -> None:
+        self._limiters.pop(name, None)
+
     # -- state --------------------------------------------------------------
     def recover_on_startup(self) -> None:
         """Processes do not survive a restart: flag unfinished work as interrupted."""
@@ -260,6 +263,7 @@ class Engine:
         display: list[str] | None = None, line_sink: list[str] | None = None,
         env: dict | None = None, cwd: str | Path | None = None,
         timeout: float | None = None, show_prompt: bool = True,
+        stdin_data: bytes | None = None,
     ) -> int:
         key = f"{scan_id}:{channel}"
         if show_prompt:
@@ -284,8 +288,8 @@ class Engine:
             penv.update(env)
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv, stdin=asyncio.subprocess.DEVNULL, stdout=slave, stderr=slave,
-                env=penv, cwd=str(cwd) if cwd else None, start_new_session=True,
+                *argv, stdin=asyncio.subprocess.PIPE if stdin_data is not None else asyncio.subprocess.DEVNULL,
+                stdout=slave, stderr=slave, env=penv, cwd=str(cwd) if cwd else None, start_new_session=True,
             )
         except FileNotFoundError:
             os.close(master)
@@ -299,6 +303,18 @@ class Engine:
             raise ToolMissing(f"'{name}' is not installed.")
         os.close(slave)
         self._procs[scan_id].add(proc)
+        if stdin_data is not None and proc.stdin is not None:
+            # Not interactive input -- this is a fixed, scan-kind-specific answer written once up
+            # front (e.g. jwt_tool's own "continue anyway?" prescan prompt), so the tool never
+            # blocks on input this terminal has no way to provide. proc.stdin.close() after writing
+            # gives the child a clean EOF for anything it reads beyond what we sent.
+            try:
+                proc.stdin.write(stdin_data)
+                await proc.stdin.drain()
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            finally:
+                proc.stdin.close()
 
         loop = asyncio.get_running_loop()
         q: asyncio.Queue = asyncio.Queue()

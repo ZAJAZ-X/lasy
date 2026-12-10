@@ -8,10 +8,12 @@
 
 ## What it does
 
-- **External pentest:** nmap in parallel batches that can be paused and resumed (top ports, service scan, UDP, full-port), a results table that fills in live, subdomain enumeration (subfinder, knockpy, amass, assetfinder, crt.sh) with resolving and reachability checks, nameserver lookup, and host up/down.
+- **External pentest:** nmap in parallel batches that can be paused and resumed (top ports, service scan, UDP, full-port) with TCP, UDP and every scan independent of each other, a results table that fills in live, subdomain enumeration (subfinder, knockpy, amass, assetfinder, crt.sh) with resolving and reachability checks, nameserver lookup, and host up/down.
 - **Web app pentest:** Nmap SSL scripts, testssl.sh, Nikto, Nuclei, ffuf, feroxbuster and dirsearch. Run them all in order or one at a time. Findings are sorted by severity, and discovered endpoints are ranked by what to look at first.
+- **Extra useful tools:** its own section and sidebar group, separate from External pentest and Web app pentest — turn a Postman collection (and its environment file) into one Excel table of every endpoint, run jwt_tool to decode/attack/crack JSON Web Tokens, and run sqlmap against a pasted HTTP request.
 - **A real terminal view:** every tool runs in a pseudo-terminal and is shown with the colours and prompt of a Kali WSL window, ready for report screenshots.
 - **Excel exports** for tables and findings, downloaded straight to your Windows Downloads folder.
+- **One project report (PDF):** a button on the project page builds a single plain-text PDF (heading and output for every tool that has run) ready to upload to your tracking site.
 - **Projects:** each engagement gets its own folder on your Windows drive, with one subfolder per tool. Nothing is overwritten.
 - **Settings for every tool:** options and extra arguments per tool, with the exact command shown as you change them.
 
@@ -44,6 +46,25 @@ lasy           # starts lasy and opens it in your Windows browser
 
 On first launch, choose your results folder. You can change it later in Settings.
 
+### jwt_tool (one extra manual step)
+
+jwt_tool has no apt package, so `install.sh` can't fetch it for you:
+
+```bash
+git clone https://github.com/ticarpi/jwt_tool ~/jwt_tool
+pip3 install -r ~/jwt_tool/requirements.txt --break-system-packages
+```
+
+If you're on a Kali with Python 3.14+ (current Kali rolling), jwt_tool's own first-run setup
+crashes with a `configparser.InvalidWriteError` — an upstream jwt_tool/Python 3.14 bug, unrelated to
+lasy. Fix it once per jwt_tool install:
+
+```bash
+python3 scripts/patch_jwt_tool_for_python314.py ~/jwt_tool/jwt_tool.py
+```
+
+Then set the full path to `jwt_tool.py` in Settings → Extra tools → jwt_tool.
+
 ## Update
 
 ```bash
@@ -52,7 +73,8 @@ git pull
 lasy restart
 ```
 
-Then hard-refresh the browser with Ctrl+Shift+R.
+Then hard-refresh the browser with Ctrl+Shift+R. If a new version needs a new Python package, `lasy restart` installs it by itself the first time.
+See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Commands
 

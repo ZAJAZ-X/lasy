@@ -59,15 +59,30 @@ export function SubdomainTable({ rows }) {
 }
 
 export function NameserverTable({ rows }) {
-  const multi = new Set(rows.map((r) => r.domain)).size > 1
   return (
-    <div className="report-wrap" style={{ maxWidth: multi ? 760 : 520 }}>
+    <div className="report-wrap" style={{ maxWidth: 760 }}>
       <table className="report">
-        <thead><tr><th className="c" style={{ width: 70 }}>Sl. No</th>{multi && <th>Domain</th>}<th>Nameserver</th></tr></thead>
+        <thead><tr><th className="c" style={{ width: 70 }}>Sl. No</th><th>Host</th><th>Nameserver</th></tr></thead>
         <tbody>
           {rows.map((r, i) => {
             const b = i % 2 === 0 ? 'band' : ''
-            return <tr key={i}><td className={`c ${b}`}><b>{i + 1}</b></td>{multi && <td className={b}>{r.domain}</td>}<td className={b}>{dash(r.nameserver)}</td></tr>
+            return <tr key={i}><td className={`c ${b}`}><b>{i + 1}</b></td><td className={b}>{dash(r.domain)}</td><td className={b}>{dash(r.nameserver)}</td></tr>
+          })}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+export function PostmanTable({ rows }) {
+  return (
+    <div className="report-wrap">
+      <table className="report">
+        <thead><tr><th className="c" style={{ width: 70 }}>SL No</th><th style={{ width: 110 }}>Method</th><th>API Endpoints</th></tr></thead>
+        <tbody>
+          {rows.map((r, i) => {
+            const b = i % 2 === 0 ? 'band' : ''
+            return <tr key={i}><td className={`c ${b}`}><b>{i + 1}</b></td><td className={b}><b>{r.method}</b></td><td className={`${b} font-mono text-[13px]`}>{r.url}</td></tr>
           })}
         </tbody>
       </table>

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { api } from '../api'
 import DeleteProjectDialog from '../components/DeleteProjectDialog'
+import ReportDialog from '../components/ReportDialog'
 import { Icon } from '../components/Icon'
 import { Crumbs, PageTitle } from '../components/Layout'
 import { formatBytes, useProject } from '../components/ui'
@@ -34,12 +35,15 @@ export function Activity() {
   const p = useProject(id)
   const [sum, setSum] = useState(null)
   const [del, setDel] = useState(false)
+  const [rep, setRep] = useState(false)
   useEffect(() => { api.projectSummary(id).then(setSum).catch(() => {}) }, [id])
   const stats = sum ? [`${sum.scans} scan${sum.scans === 1 ? '' : 's'}`, `${sum.findings} finding${sum.findings === 1 ? '' : 's'}`, `${formatBytes(sum.size_bytes)} of results`].join(' · ') : ' '
   return (
     <>
       <Crumbs items={[{ label: 'Projects', to: '/' }, { label: p?.name || '…' }]} />
-      <PageTitle title={p?.name || 'Project'} sub={stats} />
+      <PageTitle title={p?.name || 'Project'} sub={stats}
+        right={<button className="btn-ghost inline-flex items-center gap-2" disabled={!p} onClick={() => setRep(true)}
+          title="One PDF with the results of every tool run on this project"><Icon name="download" size={16} />Download project report (PDF)</button>} />
 
       <Group title="External pentest">
         <TaskRow to={`/p/${id}/nmap`} icon="scan" title="Nmap scans" desc="Top-ports sweep, service scan, UDP baseline and full-port scans, run as pausable parallel batches." />
@@ -52,6 +56,11 @@ export function Activity() {
         <TaskRow to={`/p/${id}/webapp/findings`} icon="list" title="All findings" desc="Every tool’s findings together, most severe first, with Excel export." />
         <TaskRow to={`/p/${id}/webapp/discovery`} icon="search" title="Content discovery intelligence" desc="ffuf, feroxbuster and dirsearch merged and ranked by what to look at first." />
       </Group>
+      <Group title="Extra useful tools">
+        <TaskRow to={`/p/${id}/extra/postman`} icon="upload" title="Postman endpoint lister" desc="Turn a Postman collection (and its environment file) into one Excel table of every method and URL." />
+        <TaskRow to={`/p/${id}/extra/jwt`} icon="key" title="jwt_tool" desc="Decode, attack and crack JSON Web Tokens." />
+        <TaskRow to={`/p/${id}/extra/sqlmap`} icon="bug" title="sqlmap" desc="Paste a request and test it for SQL injection." />
+      </Group>
 
       <section className="mt-10">
         <h2 className="mb-2.5 px-1 text-[11px] font-medium uppercase tracking-[0.09em] text-faint">Danger zone</h2>
@@ -63,6 +72,7 @@ export function Activity() {
           <button className="btn-danger" onClick={() => setDel(true)}><Icon name="trash" size={16} />Delete project…</button>
         </div>
       </section>
+      {rep && p && <ReportDialog project={p} onClose={() => setRep(false)} />}
       {del && p && <DeleteProjectDialog project={p} onClose={() => setDel(false)} onDeleted={() => nav('/')} />}
     </>
   )

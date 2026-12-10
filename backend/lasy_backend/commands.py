@@ -171,6 +171,70 @@ def dirsearch_argv(c: dict, base: str, wl: str, threads: int, exts: list[str]) -
             + (["-e", ",".join(exts)] if exts else []) + _extra(c, "dirsearch_args"))
 
 
+# ------------------------------------------------------------------ extra tools
+def jwttool_argv(c: dict, binary: list[str], token: str, mode: str, *, target_url: str = "",
+                  placement: str = "none", placement_header: str = "", placement_prefix: str = "",
+                  extra_headers: list[str] | None = None, canary: str = "",
+                  crack_password: str = "", crack_dict: str = "") -> list[str]:
+    """mode: "decode" (no flag), "pb"/"er"/"cc"/"at" (-M scan modes), or "crack" (-C).
+    A live target (-t) is only added when target_url is set; jwt_tool itself refuses -M modes without one."""
+    argv = list(binary) + [token]
+    if target_url:
+        argv += ["-t", target_url]
+        if placement == "cookie":
+            argv += ["-rc", f"{placement_header or 'jwt'}={token}"]
+        elif placement == "header":
+            name = placement_header or "Authorization"
+            prefix = placement_prefix if placement_prefix else ("Bearer " if name.lower() == "authorization" else "")
+            argv += ["-rh", f"{name}: {prefix}{token}"]
+        for h in (extra_headers or []):
+            if h.strip():
+                argv += ["-rh", h.strip()]
+        if canary:
+            argv += ["-cv", canary]
+    if not _on(c, "jwt_use_proxy"):
+        argv.append("-np")
+    if not _on(c, "jwt_follow_redirects"):
+        argv.append("-nr")
+    argv += _opt("-rt", _num(c, "jwt_rate"))
+    if mode in ("pb", "er", "cc", "at"):
+        argv += ["-M", mode]
+    elif mode == "crack":
+        argv.append("-C")
+    # Playbook/scan modes end with their own "test this token against common secrets" step too, but
+    # (confirmed by actually running it) only if given a dictionary -- so pass one for every mode,
+    # not just explicit crack mode, which is what makes "common weak secret" the best-case default.
+    if crack_dict:
+        argv += ["-d", crack_dict]
+    if crack_password:
+        argv += ["-p", crack_password]
+    return argv + _extra(c, "jwttool_args")
+
+
+def sqlmap_argv(c: dict, target_argv: list[str], output_dir: str, *, force_ssl: bool = False) -> list[str]:
+    """target_argv is how the target is given: ["-r", request_file] (preferred: a pasted raw HTTP
+    request) or ["-u", url, ...] (a plain URL, optionally with --data/--headers already included)."""
+    argv = ["sqlmap", *target_argv, "--batch", "--output-dir", output_dir]
+    if force_ssl:
+        argv.append("--force-ssl")
+    argv += _opt("--level", _num(c, "sqlmap_level") or "1") + _opt("--risk", _num(c, "sqlmap_risk") or "1")
+    tech = _txt(c, "sqlmap_technique")
+    if tech:
+        argv += ["--technique", tech.upper()]
+    argv += ["--threads", _num(c, "sqlmap_threads") or "1"]
+    tamper = _txt(c, "sqlmap_tamper")
+    if tamper:
+        argv += ["--tamper", tamper]
+    if _on(c, "sqlmap_random_agent"):
+        argv.append("--random-agent")
+    argv += _opt("--timeout", _num(c, "sqlmap_timeout") or "30")
+    retries = _num(c, "sqlmap_retries")
+    argv += ["--retries", retries if retries != "" else "3"]
+    if _on(c, "sqlmap_enumerate"):
+        argv += ["--dbs", "--current-db", "--current-user", "--banner"]
+    return argv + _extra(c, "sqlmap_args")
+
+
 # ------------------------------------------------------------------ preview for the Settings page
 def preview(overrides: dict | None = None) -> dict[str, str]:
     c = cfg(overrides)
@@ -186,4 +250,6 @@ def preview(overrides: dict | None = None) -> dict[str, str]:
         "ffuf": j(ffuf_argv(c, "<url>", "<wordlist>", "<result.json>", 40, ["php", "txt"])),
         "feroxbuster": j(ferox_argv(c, "<url>", "<wordlist>", "<result.txt>", 40, ["php", "txt"])),
         "dirsearch": j(dirsearch_argv(c, "<url>", "<wordlist>", 30, ["php", "txt"])),
+        "jwt_tool": j(jwttool_argv(c, ["jwt_tool"], "<token>", "pb", target_url="<url>", placement="cookie")),
+        "sqlmap": j(sqlmap_argv(c, ["-r", "<request.txt>"], "<output folder>")),
     }

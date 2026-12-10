@@ -3,7 +3,8 @@
 A *session* holds the target list and eight *stage* scans. Each stage is split
 into *batches* (a few hosts per nmap process, optionally per port range) that run
 in parallel up to a configurable cap. Every batch writes its own -oA files, so a
-pause or restart loses at most the host (or port chunk) that was in flight.
+pause or restart loses at most the host (or port chunk) that was in flight. Every stage has its own set
+of slots, so a long full scan never delays a quick top-ports scan.
 """
 from __future__ import annotations
 
@@ -20,24 +21,24 @@ from ..targets import TargetKind, oversized_ranges, parse_targets, range_error
 
 STAGES: dict[str, dict] = {
     "tcp_top": dict(n=1, label="TCP top 1000 ports", core=True, default=True, bg=False, proto="tcp",
-                    dirname="01_tcp_top1000", cmd="nmap -Pn --top-ports 1000 --open -T4",
+                    dirname="01_tcp_top1000", cmd="nmap -Pn --top-ports 1000 -T4",
                     desc="Fast sweep of the 1000 most common TCP ports."),
     "tcp_enum": dict(n=2, label="Service and script scan on open TCP ports", core=False, default=True,
                      bg=False, proto="tcp", needs="tcp_top", dirname="02_tcp_service_scan",
                      cmd="nmap -Pn -sV -sC -p <open ports>",
                      desc="Version detection and default scripts on the open TCP ports found above."),
     "udp_top": dict(n=3, label="UDP top 1000 ports", core=True, default=True, bg=False, proto="udp",
-                    dirname="03_udp_top1000", cmd="nmap -sU -Pn --top-ports 1000 --open -T4",
+                    dirname="03_udp_top1000", cmd="nmap -sU -Pn --top-ports 1000 -T4",
                     desc="Baseline UDP sweep. Always part of a full run."),
     "udp_enum": dict(n=4, label="Service and script scan on open UDP ports", core=False, default=True,
                      bg=False, proto="udp", needs="udp_top", dirname="04_udp_service_scan",
                      cmd="nmap -sU -Pn -sV -sC -p <open ports>",
                      desc="Version detection and default scripts on the open UDP ports found above."),
     "tcp_full": dict(n=5, label="TCP all ports (background)", core=False, default=True, bg=True,
-                     proto="tcp", dirname="05_tcp_all_ports", cmd="nmap -Pn -p- --open -T4",
+                     proto="tcp", dirname="05_tcp_all_ports", cmd="nmap -Pn -p- -T4",
                      desc="Full 65535-port TCP scan, split into port chunks so it can resume."),
     "udp_full": dict(n=6, label="UDP all ports (background)", core=False, default=False, bg=True,
-                     proto="udp", dirname="06_udp_all_ports", cmd="nmap -sU -Pn -p- --open -T4",
+                     proto="udp", dirname="06_udp_all_ports", cmd="nmap -sU -Pn -p- -T4",
                      desc="Full UDP scan. Very slow (hours to days); off by default."),
     "tcp_full_enum": dict(n=7, label="Service scan on new TCP ports from the full scan", core=False,
                           default=True, bg=False, proto="tcp", auto_of="tcp_full", top="tcp_top",
@@ -63,6 +64,25 @@ def _int(key: str, default: int) -> int:
         return max(1, int(db.get_setting(key, str(default))))
     except ValueError:
         return default
+
+
+def _opt_int(key: str) -> int | None:
+    """A whole number setting that may be left blank (blank means 'use the default')."""
+    try:
+        n = int(str(db.get_setting(key, "")).strip())
+    except ValueError:
+        return None
+    return n if n >= 1 else None
+
+
+def parallel_chains() -> bool:
+    """Whether Run all starts the TCP and UDP chains together (default) or one after the other."""
+    return db.get_setting("nmap_parallel_chains", "1") != "0"
+
+
+def lane_slots() -> int:
+    """nmap processes allowed at once *within one stage*."""
+    return _int("nmap_max_parallel", 4)
 
 
 def chunks(items: list, n: int) -> list[list]:
@@ -356,7 +376,9 @@ async def plan(ctx: ScanContext, sess_id: int, key: str, run: int) -> list[dict]
             if not ctx.paused:
                 ctx.note("No live hosts were found, so there is nothing to scan.")
             return []
-        base = (["-sU"] if udp else []) + ["-Pn", "--top-ports", "1000", "--open", "-v", t]
+        # No --open: nmap then writes a block for every host (including "all 1000 ports filtered"),
+        # which is what the saved result files should show. The results table lists open ports only.
+        base = (["-sU"] if udp else []) + ["-Pn", "--top-ports", "1000", "-v", t]
         if udp:
             base += _udp_retries()
         items = []
@@ -372,10 +394,11 @@ async def plan(ctx: ScanContext, sess_id: int, key: str, run: int) -> list[dict]
                 ctx.note("No live hosts were found, so there is nothing to scan.")
             return []
         items = []
+        full_size = _opt_int("nmap_full_batch_size") or size   # blank = same as Hosts per batch
         for group, extra in _split_families(hosts):
-            for ch in chunks(group, size):
+            for ch in chunks(group, full_size):
                 for lo, hi in _port_ranges():
-                    args = (["-sU"] if udp else []) + ["-Pn", "-p", f"{lo}-{hi}", "--open", "-v", t]
+                    args = (["-sU"] if udp else []) + ["-Pn", "-p", f"{lo}-{hi}", "-v", t]
                     if udp:
                         args += _udp_retries()
                     items.append((ch, args + extra, f" · ports {lo}-{hi}"))
@@ -474,7 +497,10 @@ def make_body(scan_id: int, key: str):
             if not batches:
                 return
         sm = db.get_scan(sess_id).meta
-        sem = ctx.engine.limiter("nmap", _int("nmap_max_parallel", 4))
+        # Every stage has its own set of slots. A long full scan therefore never holds up a quick
+        # top-ports scan, and each stage can be run, paused or resumed on its own.
+        lane = f"nmap:{scan_id}"
+        sem = ctx.engine.limiter(lane, lane_slots())
         total = len(batches)
 
         async def one(b: dict) -> None:
@@ -485,7 +511,10 @@ def make_body(scan_id: int, key: str):
                 cur = (db.get_scan(scan_id).meta or {}).get("batches", [])
                 ctx.set_progress(sum(1 for x in cur if x["state"] == "done") / max(1, total))
 
-        await asyncio.gather(*[one(b) for b in batches if b["state"] != "done"])
+        try:
+            await asyncio.gather(*[one(b) for b in batches if b["state"] != "done"])
+        finally:
+            ctx.engine.drop_limiter(lane)
         cur = (db.get_scan(scan_id).meta or {}).get("batches", [])
         _write_combined(ctx, sm, key, run, cur)
         if ctx.paused:
@@ -507,22 +536,10 @@ def start_stage(scan_id: int, mode: str = "fresh") -> None:
     engine.start(scan_id, make_body(scan_id, key), fresh=(mode != "resume"))
 
 
-async def run_all(sess_id: int) -> None:
-    """Idempotent chain: starts selected background scans, then runs the selected
-    foreground stages in order, skipping finished ones and resuming unfinished ones."""
-    rows = stage_rows(sess_id)
-
-    def selected(k: str) -> bool:
-        st = STAGES[k]
-        return st["core"] or bool((rows[k].meta or {}).get("selected", st["default"]))
-
-    for k in BG_ORDER:
-        if not selected(k) and not (rows[k].meta or {}).get("selected"):
-            continue
-        sc = stage_rows(sess_id)[k]
-        if sc.state in (ScanState.pending, ScanState.failed, ScanState.canceled, ScanState.paused, ScanState.interrupted):
-            start_stage(sc.id, "resume" if (sc.meta or {}).get("batches") else "fresh")
-    for k in FG_ORDER:
+async def _run_chain(sess_id: int, keys: list[str], selected) -> None:
+    """Run the selected stages of one chain in order. A stage that finishes is skipped, an unfinished one is
+    resumed, and the chain stops at the first stage that does not complete (paused, failed or canceled)."""
+    for k in keys:
         if not selected(k):
             continue
         sc = stage_rows(sess_id)[k]
@@ -534,4 +551,28 @@ async def run_all(sess_id: int) -> None:
             start_stage(sc.id, "resume" if (sc.meta or {}).get("batches") else "fresh")
         await engine.wait(sc.id)
         if stage_rows(sess_id)[k].state != ScanState.done:
-            return  # paused, failed or canceled: stop the chain
+            return  # paused, failed or canceled: stop this chain only
+
+
+async def run_all(sess_id: int, parallel: bool | None = None) -> None:
+    """Idempotent. Starts the selected background (full) scans, then the selected sweeps.
+
+    parallel=True (default, see the "Run TCP and UDP together" setting): the TCP chain (top-1000, then service
+    scan) and the UDP chain run side by side with the background scans. parallel=False reproduces the older
+    one-after-another order. Either way every stage has its own slots, so no stage waits for another."""
+    rows = stage_rows(sess_id)
+    if parallel is None:
+        parallel = parallel_chains()
+
+    def selected(k: str) -> bool:
+        st = STAGES[k]
+        return st["core"] or bool((rows[k].meta or {}).get("selected", st["default"]))
+
+    for k in BG_ORDER:
+        if not selected(k) and not (rows[k].meta or {}).get("selected"):
+            continue
+        sc = stage_rows(sess_id)[k]
+        if sc.state in (ScanState.pending, ScanState.failed, ScanState.canceled, ScanState.paused, ScanState.interrupted):
+            start_stage(sc.id, "resume" if (sc.meta or {}).get("batches") else "fresh")
+    chains = [["tcp_top", "tcp_enum"], ["udp_top", "udp_enum"]] if parallel else [FG_ORDER]
+    await asyncio.gather(*[_run_chain(sess_id, c, selected) for c in chains])

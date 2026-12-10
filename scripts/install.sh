@@ -27,7 +27,7 @@ have() {
 }
 TO_INSTALL=()
 for pkg in nmap dnsutils seclists nikto ffuf feroxbuster dirsearch nuclei subfinder amass \
-           assetfinder testssl.sh python3-venv python3-pip pipx curl wslu libcap2-bin; do
+           assetfinder testssl.sh sqlmap python3-venv python3-pip pipx curl wslu libcap2-bin; do
   if have "$pkg"; then echo "  already present  $pkg"; else TO_INSTALL+=("$pkg"); fi
 done
 if [ ${#TO_INSTALL[@]} -gt 0 ]; then
@@ -59,6 +59,7 @@ fi
 say "4/7  Python environment"
 python3 -m venv "$REPO/.venv" && "$REPO/.venv/bin/pip" install --upgrade pip >/dev/null \
   && "$REPO/.venv/bin/pip" install -r "$REPO/backend/requirements.txt" || { echo "Python setup failed"; exit 1; }
+sha256sum "$REPO/backend/requirements.txt" | cut -d' ' -f1 > "$REPO/.venv/.lasy-requirements.sha"
 
 say "5/7  Web interface"
 if [ -f "$REPO/frontend/dist/index.html" ]; then

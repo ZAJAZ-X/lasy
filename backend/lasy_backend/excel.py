@@ -148,18 +148,18 @@ def export_subdomain(result: dict, out: str | Path) -> Path:
 
 
 def export_nameserver(rows: list[dict], out: str | Path) -> Path:
-    multi = len({r.get("domain") for r in rows}) > 1
+    """Sl. No | Host | Nameserver. The host (the domain that was looked up) is printed on every row,
+    also when only one domain was entered."""
     wb = Workbook()
     ws = wb.active
     ws.title = "Nameservers"
-    _header(ws, (["Sl. No", "Domain", "Nameserver"] if multi else ["Sl. No", "Nameserver"]))
+    _header(ws, ["Sl. No", "Host", "Nameserver"])
     for i, row in enumerate(rows, 1):
         r, band = i + 1, i % 2 == 1
         _put(ws, r, 1, i, band=band, center=True, bold=True)
-        if multi:
-            _put(ws, r, 2, _dash(row.get("domain")), band=band)
-        _put(ws, r, 3 if multi else 2, _dash(row.get("nameserver")), band=band)
-    _widths(ws, [9, 30, 44] if multi else [9, 44])
+        _put(ws, r, 2, _dash(row.get("domain")), band=band)
+        _put(ws, r, 3, _dash(row.get("nameserver")), band=band)
+    _widths(ws, [9, 30, 44])
     ws.freeze_panes = "A2"
     return _save(wb, out)
 
@@ -200,4 +200,32 @@ def export_findings(rows: list[dict], out: str | Path) -> Path:
     _widths(ws, [8, 11, 16, 46, 38, 80])
     ws.freeze_panes = "A2"
     ws.auto_filter.ref = f"A1:F{max(2, len(rows) + 1)}"
+    return _save(wb, out)
+
+
+def export_postman(rows: list[dict], notes: dict, out: str | Path) -> Path:
+    """Sheet 1 (SL No | Method | API Endpoints) mirrors the plain table the user already builds by hand.
+    rows: [{method, url, resolved, source}]. notes carries the diagnostics (skipped items, unresolved
+    variables, duplicate keys across environment files) so sheet 1 stays exactly as plain as requested."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Endpoints"
+    _header(ws, ["SL No", "Method", "API Endpoints"])
+    for i, row in enumerate(rows, 1):
+        r, band = i + 1, i % 2 == 1
+        _put(ws, r, 1, i, band=band, center=True, bold=True)
+        _put(ws, r, 2, (row.get("method") or "").upper() or "-", band=band, center=True, bold=True)
+        _put(ws, r, 3, _dash(row.get("url")), band=band)
+    _widths(ws, [8, 12, 100])
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:C{max(2, len(rows) + 1)}"
+
+    ws2 = wb.create_sheet("Notes")
+    _header(ws2, ["Note"])
+    _widths(ws2, [120])
+    r = 1
+    for line in notes.get("lines", []):
+        r += 1
+        _put(ws2, r, 1, line, band=(r % 2 == 1))
+    ws2.freeze_panes = "A2"
     return _save(wb, out)

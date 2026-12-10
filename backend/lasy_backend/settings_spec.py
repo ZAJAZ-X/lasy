@@ -39,8 +39,10 @@ CATEGORIES = [
     ]},
     # ------------------------------------------------------------------ EPT
     {"id": "nmap", "group": "External pentest", "label": "nmap", "blurb": "Port scanning performance and behaviour.", "fields": [
-        F("nmap_max_parallel", "Parallel batches", "int", None, "How many nmap processes run at once. More is faster but can skew UDP results and saturate your link.", computed=True),
+        F("nmap_max_parallel", "Parallel batches", "int", None, "How many nmap processes run at once within each scan (top-ports, UDP, full scan and so on each get their own set), so a long full scan never delays a quick one. More is faster but can skew UDP results and saturate your link.", computed=True),
         F("nmap_batch_size", "Hosts per batch", "int", None, "Smaller batches lose less work when you pause or close your laptop.", computed=True),
+        F("nmap_full_batch_size", "Hosts per batch for full scans", "int", "", "Leave empty to use Hosts per batch. A lower number saves each host sooner when you pause, but a scan of silent hosts then takes longer, because fewer hosts are probed together.", min=1, max=64, blank=True),
+        F("nmap_parallel_chains", "Run TCP and UDP together", "bool", "1", "Run all selected stages starts the TCP sweep and the UDP sweep at the same time, next to any full scans. Turn it off to run them one after the other."),
         F("nmap_fullscan_chunk", "Full-scan port chunk size", "int", None, "Full scans are split into port ranges this wide so they can resume.", computed=True),
         F("nmap_timing", "Timing template (0 to 5)", "int", None, "4 is a common default for external tests. Use 3 for fragile or rate-limited targets.", computed=True),
         F("nmap_udp_retries", "UDP max retries", "int", None, "1 is fast; raise it for more reliable UDP results.", computed=True),
@@ -142,6 +144,38 @@ CATEGORIES = [
     {"id": "wordlists", "group": "Web App PT", "label": "Wordlists", "blurb": "Where lasy looks for wordlists.", "fields": [
         F("seclists_root", "SecLists location", "text", None, "Used to suggest wordlists for directory discovery.", computed=True),
     ]},
+    # ------------------------------------------------------------------ Extra tools
+    {"id": "jwt_tool", "group": "Extra tools", "label": "jwt_tool", "blurb": "JSON Web Token testing and cracking.", "fields": [
+        F("jwttool_path", "jwt_tool.py path", "text", "", "jwt_tool has no apt package, so it is usually a cloned folder. If “jwt_tool” is not a "
+          "command on your PATH, set the full path to its jwt_tool.py here, for example /home/you/jwt_tool/jwt_tool.py. Leave empty to use PATH."),
+        F("jwt_use_proxy", "Route requests through a local proxy", "bool", "0", "Off sends requests directly (adds jwt_tool’s -np). Turn this on only if you have "
+          "a proxy such as Burp listening on 127.0.0.1:8080 (or whatever jwtconf.ini’s proxy setting says), otherwise every request will fail to connect."),
+        F("jwt_follow_redirects", "Follow redirects", "bool", "1", "Off adds -nr, so a redirect away from the target does not hide the real response."),
+        F("jwt_rate", "Requests per minute (-rt)", "int", "", "Limits how fast playbook/forced-error/common-claims scans send requests. Leave empty for jwt_tool’s own pace.", min=1, max=6000, blank=True),
+        F("jwt_auto_continue_prescan", "Auto-continue past prescan warnings", "bool", "1", "A live scan mode (Playbook/Forced errors/Fuzz common claims/All tests) "
+          "can pause mid-scan to ask “Do you wish to continue anyway?” when it can’t tell from the response whether your token is actually valid, or your "
+          "Canary value wasn’t found. Lasy’s terminal can’t answer that live, so on means lasy answers Yes automatically and the scan keeps going (recommended — "
+          "check the terminal output afterward to judge the result yourself). Off leaves it unanswered: the scan fails immediately with an explanation instead of "
+          "guessing for you."),
+        ARGS("jwttool_args", "jwt_tool", "Added to the end of the jwt_tool command. The target, token placement, scan mode and cracking options above are set by "
+             "lasy. Avoid flags that open an interactive menu (e.g. -T/--tamper) — lasy’s terminal has no way to type a reply, so the scan will just fail."),
+        LIMIT("jwttool_limit", "jwt_tool", 10),
+    ]},
+    {"id": "sqlmap", "group": "Extra tools", "label": "sqlmap", "blurb": "Automatic SQL injection testing from a pasted HTTP request.", "fields": [
+        F("sqlmap_level", "Detection level (--level)", "int", "1", "1-5. Higher levels try more injection points and payloads, and take longer.", min=1, max=5),
+        F("sqlmap_risk", "Risk (--risk)", "int", "1", "1-3. Higher risk includes payloads more likely to affect data (for example heavier queries).", min=1, max=3),
+        F("sqlmap_technique", "Techniques to try (--technique)", "text", "BEUSTQ", "sqlmap’s own letters: B boolean-blind, E error-based, U UNION query, "
+          "S stacked queries, T time-blind, Q inline queries. Any combination, for example BEU."),
+        F("sqlmap_threads", "Concurrent requests (--threads)", "int", "1", "Keep this at 1 for time-based blind injection, or the timing becomes unreliable.", min=1, max=10),
+        F("sqlmap_tamper", "Tamper scripts (--tamper)", "text", "", "Comma separated, for example space2comment,charunicodeencode. Leave empty for none."),
+        F("sqlmap_random_agent", "Random user agent (--random-agent)", "bool", "0", ""),
+        F("sqlmap_timeout", "Request timeout, seconds (--timeout)", "int", "30", "", min=5, max=300),
+        F("sqlmap_retries", "Retries on connection error (--retries)", "int", "3", "", min=0, max=20),
+        F("sqlmap_enumerate", "Enumerate after a confirmed injection", "bool", "0", "Also asks for the database list, current database, current user and DBMS banner "
+          "(--dbs --current-db --current-user --banner). These only run once sqlmap has already confirmed an injection point, so leaving this off just skips the extra queries."),
+        ARGS("sqlmap_args", "sqlmap", "Added to the end of the sqlmap command. lasy already sets the request file, --batch, the output folder and the options above."),
+        LIMIT("sqlmap_limit", "sqlmap", 30),
+    ]},
 ]
 
 # Flags lasy sets itself, per tool. A clash would break parsing, file handling or (for clap-based tools) fail outright.
@@ -184,6 +218,28 @@ FORBIDDEN = {
                        "--max-recursion-depth": "Max recursion depth above", "-F": "Follow redirects above", "--follow-redirects": "Follow redirects above",
                        "--random-agent": "Random user agent above", "--delay": "Delay above", "--max-rate": "Max requests per second above", "-o": "lasy reads the terminal output",
                        "--output": "lasy reads the terminal output", "-O": "lasy reads the terminal output", "--format": "lasy reads the terminal output", "-q": "it hides the output lasy reads"},
+    "jwttool_args": {
+        "-t": "the target, set on the page above", "--targeturl": "the target, set on the page above",
+        "-rc": "token placement, set on the page above", "--cookies": "token placement above",
+        "-rh": "token placement, set on the page above", "--headers": "token placement above",
+        "-M": "Scan mode, set on the page above", "--mode": "Scan mode above",
+        "-C": "Crack mode, set on the page above", "--crack": "Crack mode above",
+        "-d": "Dictionary, set on the page above", "--dict": "Dictionary above",
+        "-np": "Route requests through a local proxy above", "--noproxy": "Route requests through a local proxy above",
+        "-nr": "Follow redirects above", "--noredir": "Follow redirects above",
+        "-rt": "Requests per minute above", "--rate": "Requests per minute above",
+        "-b": "lasy reads the full output", "--bare": "lasy reads the full output",
+        "-T": "it opens an interactive menu lasy's terminal can't answer", "--tamper": "it opens an interactive menu lasy's terminal can't answer",
+    },
+    "sqlmap_args": {
+        "-r": "lasy saves your pasted request to a file itself", "-u": "the target, set on the page above", "--url": "the target above",
+        "--batch": "already set (lasy always runs sqlmap non-interactively)", "--output-dir": "lasy saves the output",
+        "--level": "Detection level above", "--risk": "Risk above", "--technique": "Techniques above", "--threads": "Concurrent requests above",
+        "--tamper": "Tamper scripts above", "--random-agent": "Random user agent above", "--timeout": "Request timeout above", "--retries": "Retries above",
+        "--dbs": "Enumerate after a confirmed injection above", "--current-db": "Enumerate after a confirmed injection above",
+        "--current-user": "Enumerate after a confirmed injection above", "--banner": "Enumerate after a confirmed injection above",
+        "--force-ssl": "the HTTPS checkbox on the page above",
+    },
 }
 
 
@@ -254,6 +310,12 @@ def validate(vals: dict[str, str]) -> list[str]:
             errs.append("ffuf: Delay must be a number or a range such as 0.1-2.0.")
         elif key == "knockpy_wordlist" and v and not v.startswith(("/", "~")):
             errs.append("knockpy: Wordlist must be a full path starting with /, for example /usr/share/wordlists/mine.txt.")
+        elif key == "jwttool_path" and v and not v.startswith(("/", "~")):
+            errs.append("jwt_tool: Path must be a full path starting with /, for example /home/you/jwt_tool/jwt_tool.py.")
+        elif key == "sqlmap_technique" and v and not re.fullmatch(r"[BEUSTQbeustq]+", v):
+            errs.append("sqlmap: Techniques must only use the letters B, E, U, S, T, Q, for example BEUSTQ (or leave empty for sqlmap’s own default).")
+        elif key == "sqlmap_tamper" and v and not re.fullmatch(r"[A-Za-z0-9_]+(,[A-Za-z0-9_]+)*", v):
+            errs.append("sqlmap: Tamper scripts must be comma-separated script names, for example space2comment,charunicodeencode.")
         elif key in ("knockpy_dns", "dig_server") and v and not re.fullmatch(r"[A-Za-z0-9.:\-]+", v):
             errs.append(f"{name} must be an IP address or host name.")
         elif key in ("nuclei_tags", "nuclei_exclude_tags") and v and not re.fullmatch(r"[A-Za-z0-9_,\-]+", v):

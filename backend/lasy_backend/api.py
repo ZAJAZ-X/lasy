@@ -4,22 +4,25 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shlex
 import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, WebSocket
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from sqlmodel import select
 
-from . import commands, config, db, discovery, excel, nmaptools, settings_spec, wordlists
+from . import commands, config, db, discovery, excel, nmaptools, report, settings_spec, wordlists
 from .engine import engine, term_path
 from .models import Finding, Project, Scan, ScanState, WebTarget
-from .scans import ept, hostup, nameserver, subdomain, webtools
+from .scans import ept, hostup, jwttool, nameserver, postman, sqlmap, subdomain, webtools
 from .targets import TargetKind, parse_targets
 from .webtargets import base_url, parse_web_inputs
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 router = APIRouter(prefix="/api")
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -59,6 +62,15 @@ class RunIn(BaseModel):
 
 class SelectIn(BaseModel):
     selected: bool
+
+
+class ReportIn(BaseModel):
+    max_lines: int = report.DEFAULT_MAX_LINES      # per file; 0 keeps every line
+    max_size_mb: float = report.DEFAULT_MAX_SIZE_MB
+
+
+class RunAllIn(BaseModel):
+    parallel: bool | None = None    # None: use the "Run TCP and UDP together" setting
 
 
 class WebAddIn(BaseModel):
@@ -194,10 +206,14 @@ async def health():
     tools = []
     for key, cands, hint, purpose in config.TOOLS:
         found = config.find_tool(key)
+        if not found and key == "jwt_tool":
+            p = db.get_setting("jwttool_path", "")
+            if p and Path(p).is_file():
+                found = p
         tools.append({"key": key, "found": bool(found), "binary": found or cands[0],
                       "install": hint, "purpose": purpose})
     root = db.get_setting("seclists_root", "/usr/share/seclists")
-    return {"ok": True, "tools": tools, "seclists": os.path.isdir(root), "seclists_root": root}
+    return {"ok": True, "version": config.APP_VERSION, "tools": tools, "seclists": os.path.isdir(root), "seclists_root": root}
 
 
 @router.get("/health/nmap")
@@ -325,6 +341,52 @@ def _running_count(pid: int) -> int:
     if n == 0 and (engine.group_running(f"web:{pid}") or any(engine.group_running(f"session:{r.id}") for r in rows if r.kind == "nmap_session")):
         n = 1
     return n
+
+
+# ------------------------------------------------------------------ project report (PDF)
+_report_busy: set[int] = set()
+_REPORT_FILE = re.compile(r"^[A-Za-z0-9._-]+\.(pdf|zip)$")
+
+
+@router.post("/projects/{pid}/report")
+async def build_project_report(pid: int, payload: ReportIn):
+    """One plain-text evidence PDF with the results of every tool run on this project (split into parts if large)."""
+    project = _project(pid)
+    if not 0 <= payload.max_lines <= 1_000_000:
+        raise HTTPException(400, "Lines per file must be 0 (every line) or a number up to 1,000,000.")
+    if not 1 <= payload.max_size_mb <= 500:
+        raise HTTPException(400, "Part size must be between 1 and 500 MB.")
+    if pid in _report_busy:
+        raise HTTPException(409, "A report is already being built for this project. Wait for it to finish.")
+    _report_busy.add(pid)
+    try:
+        result = await asyncio.to_thread(
+            report.build_project_report, project.name, project.slug, Path(project.folder), _exports_dir(project),
+            max_lines=payload.max_lines, max_size_mb=payload.max_size_mb)
+    except report.ReportError as exc:
+        raise HTTPException(exc.status, str(exc))
+    finally:
+        _report_busy.discard(pid)
+    base = f"/api/projects/{pid}/report/files/"
+    for p in result["parts"]:
+        p["url"] = base + p["name"]
+    result["zip_url"] = base + result["zip"] if result["zip"] else None
+    result["scans_running"] = _running_count(pid)
+    result["folder"] = "exports"
+    return result
+
+
+@router.get("/projects/{pid}/report/files/{name}")
+async def download_report_file(pid: int, name: str):
+    project = _project(pid)
+    if not _REPORT_FILE.match(name):
+        raise HTTPException(404, "File not found.")
+    d = _exports_dir(project).resolve()
+    path = (d / name).resolve()
+    if path.parent != d or not path.is_file():
+        raise HTTPException(404, "That report file is no longer in the project's exports folder. Build the report again.")
+    media = "application/pdf" if name.endswith(".pdf") else "application/zip"
+    return FileResponse(path, filename=name, media_type=media, headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @router.get("/projects/{pid}/summary")
@@ -550,12 +612,24 @@ async def export_scan(sid: int):
         out = excel.export_hostup(rows, d / f"host-status-{_stamp()}.xlsx")
     elif sc.kind == "subdomain":
         out = excel.export_subdomain(sc.result_json, d / f"subdomains-{_stamp()}.xlsx")
+    elif sc.kind == "postman":
+        out = excel.export_postman(rows, sc.result_json.get("notes", {}), d / f"postman-endpoints-{_stamp()}.xlsx")
     else:
         raise HTTPException(400, "Export is not available for this scan type.")
     return _download(out)
 
 
 # ------------------------------------------------------------------ nmap (EPT)
+PAUSE_AFTER_SECONDS = 20
+
+
+def _elapsed(sc: Scan) -> float:
+    if not sc.started_at:
+        return 0.0
+    t = sc.started_at if sc.started_at.tzinfo else sc.started_at.replace(tzinfo=timezone.utc)
+    return max(0.0, (datetime.now(timezone.utc) - t).total_seconds())
+
+
 def _stage_dict(st_key: str, sc: Scan) -> dict:
     st = ept.STAGES[st_key]
     m = sc.meta or {}
@@ -564,13 +638,17 @@ def _stage_dict(st_key: str, sc: Scan) -> dict:
     counts["total"] = len(bs)
     state = sc.state.value
     long_running = st["proto"] == "udp" or "full" in st_key or len(bs) >= 3
+    elapsed = _elapsed(sc)
     return {
         "id": sc.id, "key": st_key, "n": st["n"], "label": st["label"], "desc": st["desc"], "cmd": st["cmd"],
         "core": st["core"], "bg": st["bg"], "auto": bool(st.get("auto_of")), "auto_of": st.get("auto_of"),
         "selected": True if st["core"] else bool(m.get("selected", st["default"])),
         "state": state, "progress": sc.progress, "error": sc.error, "note": m.get("note", ""),
         "batches": counts, "channels": m.get("channels", []),
-        "can_pause": state == "running" and long_running,
+        # Pause is offered on scans that are long by nature, and on any scan that has already been running a while
+        # (so it never shows on a scan that finishes in a few seconds, but a slow top-ports scan can be paused too).
+        "can_pause": state == "running" and (long_running or elapsed >= PAUSE_AFTER_SECONDS),
+        "slots": ept.lane_slots(), "elapsed": int(elapsed),
         "can_resume": state in ("paused", "interrupted") or (
             state in ("failed", "canceled") and counts["done"] > 0 and (counts["total"] - counts["done"]) > 0),
         "resume_kind": "retry" if state in ("failed", "canceled") else "resume",
@@ -657,12 +735,26 @@ async def run_stage(scan_id: int, payload: RunIn):
 
 
 @router.post("/nmap/sessions/{sid}/run-all")
-async def run_all(sid: int):
+async def run_all(sid: int, payload: RunAllIn | None = None):
     sess = _session(sid)
     _preflight(_project(sess.project_id))
-    engine.track_group(f"session:{sid}", ept.run_all(sid))
+    parallel = payload.parallel if payload is not None else None
+    engine.track_group(f"session:{sid}", ept.run_all(sid, parallel))
     await asyncio.sleep(0.05)
     return _session_dict(_session(sid))
+
+
+@router.post("/nmap/stages/{scan_id}/pause")
+async def pause_stage(scan_id: int):
+    """Pause one stage only. Other stages keep running; finished batches of this stage are kept."""
+    sc = db.get_scan(scan_id)
+    if not sc or not sc.kind.startswith("nmap_") or sc.kind == "nmap_session":
+        raise HTTPException(404, "Stage not found.")
+    if not engine.is_running(scan_id):
+        raise HTTPException(409, "This scan is not running, so there is nothing to pause.")
+    await engine.pause(scan_id)
+    await asyncio.sleep(0.2)
+    return _stage_dict(ept.stage_key(sc), db.get_scan(scan_id))
 
 
 @router.post("/nmap/sessions/{sid}/pause")
@@ -1085,3 +1177,76 @@ async def web_discovery(pid: int):
             "counts": {p: sum(1 for e in scored if e["priority"] == p and not e["noise"])
                        for p in ("high", "medium", "low", "info")},
             "noise": sum(1 for e in scored if e["noise"])}
+
+
+# ------------------------------------------------------------------ Extra tools
+# A separate section: its own scan kinds ("postman", "jwt", "sqlmap"), its own results folder
+# ("extratools/"), and nothing here is read by the EPT or Web App PT pages above. It reuses the
+# fully generic /scans/{id} (get/list/cancel/findings) and websocket terminal endpoints as-is.
+class SqlmapIn(BaseModel):
+    mode: str = "request"           # "request" (paste a raw HTTP request) or "url"
+    raw_request: str = ""
+    url: str = ""
+    data: str = ""
+    https: bool = False
+    extra_headers: list[str] = []
+
+
+@router.post("/projects/{pid}/extra/postman")
+async def run_postman(pid: int, collections: list[UploadFile] = File([]), environments: list[UploadFile] = File([])):
+    project = _project(pid)
+    if not collections or not any(f.filename for f in collections):
+        raise HTTPException(400, "Upload at least one Postman collection (.json) file.")
+    files: list[tuple[str, str, bytes]] = []
+    for kind, uploads in (("collection", collections), ("environment", environments)):
+        for f in uploads:
+            if not f.filename:
+                continue
+            raw = await f.read()
+            if len(raw) > MAX_UPLOAD_BYTES:
+                raise HTTPException(400, f"{f.filename} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+            files.append((f.filename, kind, raw))
+    _preflight(project)
+    sc = _new_scan(pid, "postman", "Postman endpoint list")
+    engine.start(sc.id, postman.build(project, files))
+    return scan_dict(db.get_scan(sc.id))
+
+
+@router.post("/projects/{pid}/extra/jwt")
+async def run_jwt(
+    pid: int, token: str = Form(...), mode: str = Form("decode"), target_url: str = Form(""),
+    placement: str = Form("none"), placement_header: str = Form(""), placement_prefix: str = Form(""),
+    extra_headers: str = Form(""), canary: str = Form(""), crack_password: str = Form(""),
+    dict_file: UploadFile | None = File(None),
+):
+    project = _project(pid)
+    if mode not in jwttool.MODES:
+        raise HTTPException(400, f"Unknown mode: {mode}")
+    crack_dict_path = ""
+    if dict_file is not None and dict_file.filename:
+        raw = await dict_file.read()
+        if len(raw) > MAX_UPLOAD_BYTES:
+            raise HTTPException(400, f"{dict_file.filename} is larger than {MAX_UPLOAD_BYTES // (1024 * 1024)} MB.")
+        dest = db.work_dir("_tools/jwt_dicts") / f"{_stamp()}-{re.sub(r'[^A-Za-z0-9._-]+', '_', dict_file.filename)}"
+        dest.write_bytes(raw)
+        crack_dict_path = str(dest)
+    params = {"token": token, "mode": mode, "target_url": target_url, "placement": placement,
+              "placement_header": placement_header, "placement_prefix": placement_prefix,
+              "extra_headers": extra_headers.splitlines(), "canary": canary,
+              "crack_password": crack_password, "crack_dict_path": crack_dict_path}
+    _preflight(project)
+    sc = _new_scan(pid, "jwt", f"jwt_tool - {jwttool.MODES.get(mode, mode)}")
+    engine.start(sc.id, jwttool.build(project, params, commands.cfg()))
+    return scan_dict(db.get_scan(sc.id))
+
+
+@router.post("/projects/{pid}/extra/sqlmap")
+async def run_sqlmap(pid: int, payload: SqlmapIn):
+    project = _project(pid)
+    if payload.mode not in ("request", "url"):
+        raise HTTPException(400, "mode must be \"request\" or \"url\".")
+    params = payload.model_dump()
+    _preflight(project)
+    sc = _new_scan(pid, "sqlmap", "sqlmap")
+    engine.start(sc.id, sqlmap.build(project, params, commands.cfg()))
+    return scan_dict(db.get_scan(sc.id))

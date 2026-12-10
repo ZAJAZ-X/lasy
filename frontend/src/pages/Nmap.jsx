@@ -4,8 +4,9 @@ import { api } from '../api'
 import { Crumbs, PageTitle } from '../components/Layout'
 import ScanTerminal from '../components/Term'
 import TargetInput from '../components/TargetInput'
+import { SlothFace } from '../components/Mascot'
 import { NmapTable } from '../components/ReportTables'
-import { Banner, Empty, ProgressBar, StateBadge, useProject, usePoll } from '../components/ui'
+import { Banner, Empty, ProgressBar, StateBadge, useProject, usePoll, useUi } from '../components/ui'
 
 const fmt = (iso) => { try { return new Date(iso).toLocaleString() } catch { return iso } }
 
@@ -62,8 +63,58 @@ export function NmapHome() {
   )
 }
 
-function StageRow({ st, nested, onToggle, onRun, onPause, link }) {
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`
+// Order the slices are drawn in: finished first, then what is running, then the problems, then what is still waiting.
+const SLICES = [['done', 'bg-ok'], ['running', 'bg-brand pulse'], ['interrupted', 'bg-high'], ['failed', 'bg-crit'], ['waiting', 'bg-line2']]
+
+/** Progress of one scan: a bar with one slice per batch (saved / running / interrupted / failed / waiting) and a plain caption. */
+function BatchProgress({ st }) {
   const b = st.batches
+  const active = st.state === 'running' || st.state === 'queued'
+  if (!active && b.total === 0) return null
+  if (b.total <= 1) {
+    return <div className="mt-3 max-w-md"><ProgressBar value={st.state === 'done' ? 1 : b.total ? b.done / b.total : 0} active={active} indeterminate={active && b.total <= 1} />
+      {b.total > 0 && <p className="mt-1 text-xs text-faint">1 batch: {b.done ? 'done' : b.running ? 'running' : b.failed ? 'failed' : b.interrupted ? 'interrupted' : 'waiting'}</p>}</div>
+  }
+  const waiting = Math.max(0, b.total - b.done - b.running - b.interrupted - b.failed)
+  const counts = { done: b.done, running: b.running, interrupted: b.interrupted, failed: b.failed, waiting }
+  const grouped = b.total > 40   // many batches: draw proportional blocks instead of one slice each
+  const parts = SLICES.flatMap(([k, cls]) => (grouped ? [[k, cls, counts[k]]] : Array.from({ length: counts[k] }, () => [k, cls, 1]))).filter((x) => x[2] > 0)
+  return (
+    <div className="mt-3 max-w-md">
+      <div className="flex h-1.5 w-full gap-[2px] overflow-hidden rounded" role="progressbar" aria-valuemin={0} aria-valuemax={b.total} aria-valuenow={b.done}
+        aria-label={`${b.done} of ${b.total} batches finished`}>
+        {parts.map(([k, cls, n], i) => <span key={`${k}${i}`} className={`h-full rounded-[2px] ${cls}`} style={{ flex: `${n} 1 0` }} />)}
+      </div>
+      <p className="mt-1 text-xs text-faint">{b.total} batches: {b.done} done{b.running ? `, ${b.running} running` : ''}{waiting ? `, ${waiting} ${active ? 'waiting for a free slot' : 'not run yet'}` : ''}{b.interrupted ? `, ${b.interrupted} interrupted` : ''}{b.failed ? `, ${b.failed} failed` : ''}</p>
+    </div>
+  )
+}
+
+/** Says, in plain words, what pausing this scan would cost right now. Only shown while it is pausable (or paused). */
+function PauseHint({ st }) {
+  const { mascot } = useUi()
+  const b = st.batches
+  let text = null
+  if (st.state === 'running' && st.can_pause && b.running > 0) {
+    const n = b.running
+    const these = n === 1 ? 'the running batch' : `the ${n} running batches`
+    text = b.done === 0
+      ? `Nothing is saved yet: nmap writes a batch only when the whole batch finishes. Pausing now stops ${these}; Resume redoes ${n === 1 ? 'it' : 'them'}.`
+      : `${b.done} of ${b.total} batches are saved and stay saved. Pausing stops only ${these}; Resume carries on from there.`
+  } else if (st.state === 'paused' && b.total > 0) {
+    text = `Paused. ${b.done} of ${b.total} batches are saved. Resume runs only the other ${b.total - b.done}.`
+  }
+  if (!text) return null
+  return (
+    <div className="mt-2.5 flex max-w-xl items-start gap-2">
+      {mascot && <SlothFace className="mt-px h-5 w-5 flex-none" />}
+      <p className="text-xs leading-relaxed text-mute">{text}</p>
+    </div>
+  )
+}
+
+function StageRow({ st, nested, onToggle, onRun, onPause, link }) {
   const active = st.state === 'running' || st.state === 'queued'
   return (
     <div className={`p-4 ${nested ? 'pl-10' : ''}`}>
@@ -83,12 +134,8 @@ function StageRow({ st, nested, onToggle, onRun, onPause, link }) {
           </div>
           <p className="mt-0.5 text-sm text-mute">{st.desc}</p>
           <p className="mt-1.5 font-mono text-xs text-faint">{st.cmd}</p>
-          {(active || b.total > 0) && (
-            <div className="mt-3 max-w-md">
-              <ProgressBar value={st.state === 'done' ? 1 : b.total ? b.done / b.total : 0} active={active} indeterminate={active && b.total <= 1} />
-              <p className="mt-1 text-xs text-faint">{b.total} batch{b.total !== 1 ? 'es' : ''}: {b.done} done{b.running ? `, ${b.running} running` : ''}{b.interrupted ? `, ${b.interrupted} interrupted` : ''}{b.failed ? `, ${b.failed} failed` : ''}</p>
-            </div>
-          )}
+          <BatchProgress st={st} />
+          <PauseHint st={st} />
           {st.note && <p className="mt-2 text-xs text-mute">{st.note}</p>}
           {st.error && <p className="mt-2 text-sm text-crit">{st.error}</p>}
         </div>
@@ -96,7 +143,7 @@ function StageRow({ st, nested, onToggle, onRun, onPause, link }) {
           <StateBadge state={st.state} />
           <div className="flex flex-wrap justify-end gap-1.5">
             {st.can_resume && <button className="btn-primary !py-1.5 !text-xs" onClick={() => onRun(st, 'resume')}>{st.resume_kind === 'retry' ? 'Retry failed batches' : 'Resume'}</button>}
-            {st.can_pause && <button className="btn-sub" onClick={() => onPause()}>Pause</button>}
+            {st.can_pause && <button className="btn-sub" title="Pauses this scan only. Your other scans keep running." onClick={() => onPause(st)}>Pause</button>}
             {!active && <button className="btn-sub" onClick={() => onRun(st, 'fresh')}>{st.state === 'pending' ? 'Run' : 'Run again'}</button>}
             {st.has_output && <Link to={link(st)} className="btn-sub">Results</Link>}
           </div>
@@ -112,6 +159,8 @@ export function NmapSession() {
   const [s, setS] = useState(null)
   const [err, setErr] = useState('')
   const [info, setInfo] = useState(false)
+  const [parallel, setParallel] = useState(true)   // TCP and UDP side by side (the saved setting decides the starting value)
+  useEffect(() => { api.getSettings().then((v) => setParallel(v.nmap_parallel_chains !== '0')).catch(() => {}) }, [])
   usePoll(async () => setS(await api.nmap.get(sid)), 2000, [sid])
   const act = async (fn) => { setErr(''); try { await fn(); setS(await api.nmap.get(sid)) } catch (e) { setErr(e.message) } }
   if (!s) return <p className="text-sm text-mute">Loading…</p>
@@ -126,7 +175,7 @@ export function NmapSession() {
   const row = (st, nested) => <StageRow key={st.id} st={st} nested={nested} link={link}
     onToggle={(x, v) => act(() => api.nmap.select(x.id, v))}
     onRun={(x, mode) => act(() => api.nmap.runStage(x.id, mode))}
-    onPause={() => act(() => api.nmap.pause(sid))} />
+    onPause={(x) => act(() => api.nmap.pauseStage(x.id))} />
 
   return (
     <>
@@ -143,21 +192,28 @@ export function NmapSession() {
       </div>
 
       <div className="card mb-5 flex flex-wrap items-center gap-3 p-4">
-        <button className="btn-primary" disabled={s.running} onClick={() => act(() => api.nmap.runAll(sid))}>
+        <button className="btn-primary" disabled={s.running} onClick={() => act(() => api.nmap.runAll(sid, parallel))}>
           {canResume ? 'Resume and run remaining stages' : 'Run all selected stages'}</button>
-        {canPause && <button className="btn-ghost" onClick={() => act(() => api.nmap.pause(sid))}>Pause all</button>}
-        <p className="text-xs text-faint">Runs the checked stages in order. Background scans start alongside and keep going while you review results.</p>
+        {canPause && <button className="btn-ghost" title="Pauses every running scan in this session" onClick={() => act(() => api.nmap.pause(sid))}>Pause all</button>}
+        <label className="flex cursor-pointer items-center gap-2 text-sm text-mute" title="Off: the UDP scans wait until the TCP scans have finished.">
+          <input type="checkbox" className="accent-[#37B6A6]" checked={parallel} disabled={s.running} onChange={(e) => setParallel(e.target.checked)} />
+          Run TCP and UDP together</label>
         <button className="ml-auto text-xs text-brand hover:underline" onClick={() => setInfo(!info)}>{info ? 'Hide' : 'How pause and resume work'}</button>
+        <p className="basis-full text-xs text-faint">Runs the checked stages. The full-port scans start first and carry on in the background. Every scan below can also be run, paused and resumed on its own, so a quick scan never has to wait for a long one.</p>
       </div>
       {info && <div className="mb-5"><Banner kind="info" title="What pause and resume can and cannot do">
-        nmap has no true pause. Pausing stops the running nmap processes safely (like Ctrl-C) and keeps everything finished so far.
-        Resuming relaunches only the unfinished batches. nmap scans each batch of hosts together and only writes its results when the batch completes,
-        so a pause costs the work of the batches in flight, not the whole scan. Smaller batches lose less; full scans are also split into port ranges for the same reason.
-        This also covers closing your laptop: lasy marks the scan as interrupted and you resume it later. Pause is only offered on scans long enough to need it.
+        nmap has no true pause. The Pause button on a scan stops only that scan's nmap processes safely (like Ctrl-C); your other scans keep running.
+        Use Pause all to stop everything in this session. Every batch that already finished stays saved, and Resume relaunches only the unfinished batches.
+        nmap scans each batch of hosts together and only writes its results when the batch completes, so a pause costs the work of the batches in flight, not the whole scan.
+        Smaller batches lose less; full scans are also split into port ranges for the same reason.
+        Each scan runs up to {s.stages[0]?.slots ?? 4} batches at a time (Settings, Nmap), and that limit is per scan, so a long scan never makes a short one wait.
+        This also covers closing your laptop: lasy marks the scan as interrupted and you resume it later.
+        Pause appears once a scan has been running for about 20 seconds, or straight away on long scans such as full-port and UDP.
       </Banner></div>}
       {err && <div className="mb-4"><Banner kind="error">{err}</Banner></div>}
 
-      {[['Scans run in this order', '', fg, false], ['Background scans', 'started alongside; slower', bg, false],
+      {[['Quick scans', parallel ? 'TCP and UDP run side by side; each can also be run on its own' : 'one after another; each can also be run on its own', fg, false],
+        ['Full-port scans', 'start first and run in the background; slower', bg, false],
         ['Automatic follow-up', 'runs when a full scan finishes and finds new ports', auto, true]].map(([title, note, list, nested]) => (
         <section key={title} className="mb-7">
           <h2 className="mb-2.5 px-1 text-[11px] font-medium uppercase tracking-[0.09em] text-faint">{title}{note && <span className="ml-2 normal-case tracking-normal text-faint">{note}</span>}</h2>
@@ -172,6 +228,8 @@ export function NmapStage() {
   const crumbs = useCrumbs(id, [{ label: 'Nmap scans', to: `/p/${id}/nmap` }, { label: 'Scan options', to: `/p/${id}/nmap/${sid}` }, { label: 'Scan output' }])
   const [scan, setScan] = useState(null)
   const [st, setSt] = useState(null)
+  const [err, setErr] = useState('')
+  const act = async (fn) => { setErr(''); try { await fn() } catch (e) { setErr(e.message) } }
   usePoll(async () => {
     const [a, b] = await Promise.all([api.getScan(scanId), api.nmap.get(sid)])
     setScan(a); setSt(b.stages.find((x) => String(x.id) === String(scanId)))
@@ -183,12 +241,14 @@ export function NmapStage() {
       <Crumbs items={crumbs} />
       <PageTitle title={scan.label} sub={st?.cmd}
         right={<>
-          {st?.can_resume && <button className="btn-primary" onClick={() => api.nmap.runStage(scanId, 'resume')}>{st.resume_kind === 'retry' ? 'Retry failed batches' : 'Resume'}</button>}
-          {st?.can_pause && <button className="btn-ghost" onClick={() => api.nmap.pause(sid)}>Pause</button>}
+          {st?.can_resume && <button className="btn-primary" onClick={() => act(() => api.nmap.runStage(scanId, 'resume'))}>{st.resume_kind === 'retry' ? 'Retry failed batches' : 'Resume'}</button>}
+          {st?.can_pause && <button className="btn-ghost" title="Pauses this scan only" onClick={() => act(() => api.nmap.pauseStage(scanId))}>Pause</button>}
           <Link to={`/p/${id}/nmap/${sid}/table`} className="btn-ghost">Results table</Link>
         </>} />
       <div className="mb-3 flex flex-wrap items-center gap-4"><StateBadge state={scan.state} />
         {scan.outputs.length > 0 && <span className="text-xs text-faint">Saved: {scan.outputs.join(', ')}</span>}</div>
+      {st && (st.batches.total > 0 || st.state === 'running') && <div className="mb-4"><BatchProgress st={st} /><PauseHint st={st} /></div>}
+      {err && <div className="mb-3"><Banner kind="error">{err}</Banner></div>}
       {scan.error && <div className="mb-3"><Banner kind="error" title="This scan could not finish">{scan.error}</Banner></div>}
       {scan.note && <div className="mb-3"><Banner kind="info">{scan.note}</Banner></div>}
       {scan.channels.length === 0 && scan.state === 'pending'

@@ -52,6 +52,12 @@ def main() -> int:
         bad(f"Results folder is not writable: {root} ({exc.__class__.__name__})",
             "check the drive is mounted (ls /mnt/c) and fix the path in Settings")
     ok(f"Database and work files (Linux side): {config.DATA_DIR}")
+    try:
+        import reportlab
+        ok(f"PDF report support (reportlab {reportlab.Version})")
+    except ImportError:
+        warn("PDF report support is not installed (the project report button needs it)",
+             "type lasy once more: it installs missing packages on start")
 
     print(f"\n{B}Tools{X}")
     for key, cands, hint, purpose in config.TOOLS:
@@ -60,6 +66,9 @@ def main() -> int:
             ok(f"{key:12s} {D}{shutil.which(found)}{X}")
         else:
             critical = key in ("nmap", "dig")
+            if key == "jwt_tool" and (p := db.get_setting("jwttool_path", "")) and Path(p).is_file():
+                ok(f"{key:12s} {D}{p} (set in Settings > jwt_tool){X}")
+                continue
             problems += 1 if critical else 0
             (bad if critical else warn)(f"{key:12s} not installed ({purpose})", hint)
 
