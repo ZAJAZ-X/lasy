@@ -10,7 +10,7 @@
 
 - **External pentest:** nmap in parallel batches that can be paused and resumed (top ports, service scan, UDP, full-port) with TCP, UDP and every scan independent of each other, a results table that fills in live, subdomain enumeration (subfinder, knockpy, amass, assetfinder, crt.sh) with resolving and reachability checks, nameserver lookup, and host up/down.
 - **Web app pentest:** Nmap SSL scripts, testssl.sh, Nikto, Nuclei, ffuf, feroxbuster and dirsearch. Run them all in order or one at a time. Findings are sorted by severity, and discovered endpoints are ranked by what to look at first.
-- **Extra useful tools:** its own section and sidebar group, separate from External pentest and Web app pentest — turn a Postman collection (and its environment file) into one Excel table of every endpoint, run jwt_tool to decode/attack/crack JSON Web Tokens, and run sqlmap against a pasted HTTP request.
+- **Extra useful tools:** turn a Postman collection (and its environment file) into one Excel table of every endpoint, run jwt_tool to decode/attack/crack JSON Web Tokens, and run sqlmap against a pasted HTTP request.
 - **A real terminal view:** every tool runs in a pseudo-terminal and is shown with the colours and prompt of a Kali WSL window, ready for report screenshots.
 - **Excel exports** for tables and findings, downloaded straight to your Windows Downloads folder.
 - **One project report (PDF):** a button on the project page builds a single plain-text PDF (heading and output for every tool that has run) ready to upload to your tracking site.
@@ -74,7 +74,6 @@ lasy restart
 ```
 
 Then hard-refresh the browser with Ctrl+Shift+R. If a new version needs a new Python package, `lasy restart` installs it by itself the first time.
-See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 ## Commands
 
